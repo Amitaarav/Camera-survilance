@@ -290,3 +290,80 @@ graph TD
 4. **Resilient WebSockets with Auto-Recovery**: The `useWebSocket` hook authenticates via a secure query parameter, implements exponential backoff reconnection logic (1s to 30s max), monitors socket health via client-side pings, and automatically restores camera room subscriptions upon successful reconnects.
 5. **Dual-Mode Alert Feeds**: The `<AlertFeed>` features a "Live" mode (listening to real-time events via the Zustand store) and a "History" mode (utilizing infinite scroll and cursor pagination via TanStack Query), letting operators view live alerts and filter past detections in a single sidebar panel.
 
+---
+
+## Kubernetes Deployment & CI/CD Architecture
+
+The system uses **Kustomize** for managing Kubernetes manifests, allowing clean separation between a shared base definition and environment-specific overlays (like development or production).
+
+### Folder Structure
+
+```text
+infra/k8s/
+├── base/                          # Common resource definitions
+│   ├── kustomization.yaml         # Wires up all resources and common labels
+│   ├── namespace.yaml             # Creates the 'surveillance' namespace
+│   ├── backend/
+│   │   └── deployment.yaml        # API server deployment (2 replicas, init container for DB migrations)
+│   │   └── service.yaml           # ClusterIP service exposing the API on port 3000
+│   ├── frontend/
+│   │   └── deployment.yaml        # Nginx web server deployment (2 replicas)
+│   │   └── service.yaml           # LoadBalancer service exposing the UI on port 80
+│   ├── inference/
+│   │   └── deployment.yaml        # Python YOLO Inference process (1 replica, CPU-only, 1Gi RAM limit)
+│   ├── mediamtx/
+│   │   └── deployment.yaml        # MediaMTX stream proxy with API, RTSP, RTMP, WebRTC, HLS ports
+│   │   └── service.yaml           # ClusterIP service exposing all MediaMTX ports
+│   ├── postgres/
+│   │   ├── deployment.yaml        # PostgreSQL database deployment (1 replica, pg_isready healthcheck)
+│   │   ├── service.yaml           # ClusterIP service exposing the DB on port 5432
+│   │   └── pvc.yaml               # PersistentVolumeClaim requesting 5Gi storage for database files
+│   ├── redis/
+│   │   ├── deployment.yaml        # Redis deployment with Append-Only File (AOF) persistence enabled
+│   │   └── service.yaml           # ClusterIP service exposing Redis on port 6379
+│   └── worker/
+│       └── deployment.yaml        # Go-based stream supervisor (1 replica, connects to Redis/MediaMTX)
+└── overlays/
+    └── dev/                       # Development-specific environment configs
+        └── kustomization.yaml     # Patches replicas to 1, generates dev ConfigMaps and Secrets
+```
+
+### Detailed File Responsibilities
+
+#### 1. Common Configuration & Namespace
+*   `base/namespace.yaml`: Establishes the `surveillance` logical namespace to isolate these resources in the cluster.
+*   `base/kustomization.yaml`: Declares all base resources to render together, applying unified labeling (`app.kubernetes.io/part-of: surveillance`) to all components.
+
+#### 2. Databases & Storage
+*   `base/postgres/pvc.yaml`: A `PersistentVolumeClaim` that provisions 5Gi of persistent disk storage, ensuring PostgreSQL data survives Pod restarts and rescheduling.
+*   `base/postgres/deployment.yaml`: Runs the PostgreSQL database container. Uses the `Recreate` deployment strategy to avoid concurrent write conflicts on the PVC. Includes readiness/liveness checks using the `pg_isready` utility.
+*   `base/postgres/service.yaml`: Exposes PostgreSQL to the cluster at `postgres:5432`.
+*   `base/redis/deployment.yaml`: Runs Redis with AOF (Append-Only File) enabled, ensuring message streams are written to disk. Uses `redis-cli ping` for health probes.
+*   `base/redis/service.yaml`: Exposes Redis to the cluster at `redis:6379`.
+
+#### 3. Core Media Processing
+*   `base/mediamtx/deployment.yaml`: Deploys the MediaMTX stream routing proxy. Configured to listen to WebRTC, RTSP, RTMP, and HLS protocols. Includes resource limits appropriate for high-throughput video processing.
+*   `base/mediamtx/service.yaml`: Exposes all required stream ports.
+*   `base/worker/deployment.yaml`: Runs the Go stream manager. Pulls command events from Redis Streams, registers paths on MediaMTX, and communicates status back. It has no Service since it operates purely as an event consumer.
+*   `base/inference/deployment.yaml`: Deploys the Python YOLOv8 person detection service. It requires no Service since it functions exclusively as a consumer of camera feeds and commands. Allotted higher memory bounds (1Gi) for ML workloads.
+
+#### 4. Application & Interface
+*   `base/backend/deployment.yaml`: Runs the Bun-based Hono API application. Contains an `initContainer` which executes database migrations (`bunx drizzle-kit migrate`) to ensure the DB schema is up-to-date before launching the app.
+*   `base/backend/service.yaml`: Exposes the backend API at `backend:3000`.
+*   `base/frontend/deployment.yaml`: Runs the hardened Nginx container serving static frontend assets.
+*   `base/frontend/service.yaml`: Exposes the user interface.
+
+#### 5. Environment Overlays
+*   `overlays/dev/kustomization.yaml`: Tailors the base files for a local development cluster (e.g. Minikube, Kind). Generates ConfigMaps and Secrets on the fly, patches replicas of HA components down to `1` to conserve local machine resources, and changes the frontend service to `NodePort` for local browser access.
+
+---
+
+### CI/CD Pipeline (`.github/workflows/ci.yml`)
+
+The GitHub Actions workflow is structured into three consecutive jobs designed to enforce quality and automate deployments safely:
+
+1.  **Lint, Type-Check & Build**: Validates code syntax and compiles the frontend/backend on every Pull Request or commit push to `main` using Turborepo and Bun.
+2.  **Build & Push Docker Images**: Triggers only on merges to `main`. Builds containers for all four applications in parallel via a Matrix strategy, pushes them to GitHub Container Registry (GHCR), and tags them with both `latest` and the unique Git Commit SHA.
+3.  **Validate K8s Manifests**: Automatically runs Kustomize to build the development overlay, and validates the output against the Kubernetes API schema using `kubectl apply --dry-run=client` to ensure zero syntax or schema regressions are committed.
+
+

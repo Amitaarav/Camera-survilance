@@ -1,0 +1,38 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+
+# Build outputs
+dist
+.next
+out
+build
+.turbo
+
+# Version control
+.git
+.gitignore
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+
+# IDE & OS
+.vscode
+.idea
+.DS_Store
+*.swp
+
+# Docs & media (not needed in images)
+*.md
+LICENSE
+docs
+
+# Infrastructure (not part of app images)
+infra
+
+# Test & CI
+coverage
+.github

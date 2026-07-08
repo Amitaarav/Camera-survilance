@@ -1,0 +1,52 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+# ── Dev-specific configurations ──
+configMapGenerator:
+  - name: backend-config
+    literals:
+      - PORT=3000
+      - NODE_ENV=production
+      - LOG_LEVEL=info
+      - CORS_ORIGIN=*
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)
+
+secretGenerator:
+  - name: postgres-secret
+    literals:
+      - POSTGRES_DB=surveillance
+      - POSTGRES_USER=surveillance_user
+      - POSTGRES_PASSWORD=CHANGE_ME_IN_PRODUCTION
+  - name: backend-secret
+    literals:
+      - JWT_SECRET=CHANGE_ME_IN_PRODUCTION_USE_RANDOM_256BIT_KEY
+      - DATABASE_URL=postgresql://surveillance_user:CHANGE_ME_IN_PRODUCTION@postgres:5432/surveillance
+
+# ── Dev patches: reduce replicas for local dev ──
+patches:
+  - target:
+      kind: Deployment
+      name: backend
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: Deployment
+      name: frontend
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  # Use NodePort for local access instead of LoadBalancer
+  - target:
+      kind: Service
+      name: frontend
+    patch: |
+      - op: replace
+        path: /spec/type
+        value: NodePort

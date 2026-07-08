@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference
+  labels:
+    app.kubernetes.io/name: inference
+    app.kubernetes.io/component: ml
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: inference
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: inference
+        app.kubernetes.io/component: ml
+    spec:
+      containers:
+        - name: inference
+          image: ghcr.io/OWNER/surveillance-inference:latest
+          env:
+            - name: REDIS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: backend-config
+                  key: REDIS_URL
+            - name: MODEL
+              value: "yolov8n.pt"
+            - name: SAMPLE_INTERVAL
+              value: "5"
+            - name: CONFIDENCE
+              value: "0.4"
+            - name: MEDIAMTX_HOST
+              value: "mediamtx"
+            - name: MEDIAMTX_RTSP_PORT
+              value: "8554"
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi

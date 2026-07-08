@@ -1,20 +1,24 @@
+# ── Stage 1: Build the Go binary ─────────────────────────────────────
 FROM golang:1.22-alpine AS builder
-
 WORKDIR /app
 
-# Install git if needed by go mod tidy
 RUN apk add --no-cache git
 
-# Copy the source code
+COPY go.mod go.sum ./
+RUN go mod download
+
 COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o worker main.go
 
-# Download dependencies and build
-RUN go mod tidy
-RUN go build -o worker main.go
-
-
-FROM alpine:latest
+# ── Stage 2: Minimal runtime ────────────────────────────────────────
+FROM alpine:3.20
 WORKDIR /app
+
+# Security: non-root user
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+
 COPY --from=builder /app/worker .
+
+USER appuser
 
 CMD ["./worker"]
